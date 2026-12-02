@@ -305,3 +305,45 @@ Each lesson is laid out as **symptom**, **cause**, **rule**, **example**.
   Package manager output is also buffered when it is not a terminal, so a
   log that has been silent for minutes may belong to a healthy install.
   Look for live precompilation workers with `ps` before calling it hung.
+
+## 15. `Task(f)` plus `schedule` does not run in parallel
+
+- **Symptom**: a function with `parallel` in its name returns correct results
+  but is no faster with more threads, and one core does all the work.
+- **Cause**: a task created with `Task(f)`, `@task` or `@async` is sticky. It
+  stays on the thread that scheduled it, so several such tasks take turns on
+  one thread. Only `Threads.@spawn` (or clearing `task.sticky` before
+  scheduling) lets the scheduler place tasks on other threads.
+- **Rule**: start parallel work with `Threads.@spawn`. Then test the
+  parallelism itself. A test that compares the threaded result with the
+  serial one passes whether or not anything ran in parallel, so add one that
+  records where the chunks ran, and time the function at two thread counts
+  before claiming a speedup.
+- **Example**:
+  ```julia
+  busy(n) = sum(sin, 1:n)
+
+  # Sticky: with four threads, all four chunks still run on one thread.
+  function chunk_threads_sticky(chunks)
+      ids = zeros(Int, chunks)
+      tasks = map(1:chunks) do chunk
+          schedule(Task(() -> (ids[chunk] = Threads.threadid(); busy(10^7))))
+      end
+      foreach(wait, tasks)
+      ids
+  end
+
+  # Free to migrate: the chunks spread over the available threads.
+  function chunk_threads_spawned(chunks)
+      ids = zeros(Int, chunks)
+      @sync for chunk in 1:chunks
+          Threads.@spawn (ids[chunk] = Threads.threadid(); busy(10^7))
+      end
+      ids
+  end
+
+  if Threads.nthreads() > 1
+      @test length(unique(chunk_threads_sticky(4))) == 1
+      @test length(unique(chunk_threads_spawned(4))) > 1
+  end
+  ```
