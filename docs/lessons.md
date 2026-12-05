@@ -295,7 +295,13 @@ Each lesson is laid out as **symptom**, **cause**, **rule**, **example**.
 - **Rule**: before recording that a dependency "does not install" on some
   Julia version, check whether the CPU is emulated, and reproduce on native
   hardware. Write the environment down next to the result. A crash log that
-  omits it sends the next reader after the wrong cause.
+  omits it sends the next reader after the wrong cause. The same holds for
+  threads: under emulation a multi-threaded program can crash inside the
+  scheduler or the compiler with no fault of its own, most readily when
+  several threads compile the same new method at once. Do not "harden" the
+  code until the crash reproduces on native hardware, and when a change makes
+  the crash go away, time the function at two thread counts to see that it
+  still runs in parallel.
 - **Example**:
   ```julia
   # On Linux, an emulated x86-64 guest on Apple silicon reports itself.
@@ -312,8 +318,11 @@ Each lesson is laid out as **symptom**, **cause**, **rule**, **example**.
   but is no faster with more threads, and one core does all the work.
 - **Cause**: a task created with `Task(f)`, `@task` or `@async` is sticky. It
   stays on the thread that scheduled it, so several such tasks take turns on
-  one thread. Only `Threads.@spawn` (or clearing `task.sticky` before
-  scheduling) lets the scheduler place tasks on other threads.
+  one thread. `Threads.@spawn` is the way out. Clearing `task.sticky` by hand
+  is not enough: from Julia 1.12 the main task runs on the interactive
+  thread, a task made with `Task(f)` inherits that pool, and a pool of one
+  thread has nowhere to move it. `Threads.@spawn` also puts the task in the
+  default pool.
 - **Rule**: start parallel work with `Threads.@spawn`. Then test the
   parallelism itself. A test that compares the threaded result with the
   serial one passes whether or not anything ran in parallel, so add one that
