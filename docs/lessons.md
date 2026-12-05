@@ -356,3 +356,39 @@ Each lesson is laid out as **symptom**, **cause**, **rule**, **example**.
       @test length(unique(chunk_threads_spawned(4))) > 1
   end
   ```
+
+## 16. An allocation measured in a normal session can differ under `Pkg.test`
+
+- **Symptom**: `@test (@allocated f(x)) == 0` passes when the test file is run
+  with `julia --project test/file.jl` and fails inside `Pkg.test`, with an
+  allocation of a few hundred bytes per call.
+- **Cause**: `Pkg.test` runs the tests with `--check-bounds=yes`, which turns
+  every `@inbounds` back into a checked access. A mutable static buffer that
+  is written at computed indices can then throw, so the compiler no longer
+  keeps it on the stack. The function is as allocation-free as before in
+  normal use; the measurement is of a different build of it.
+- **Rule**: run a new allocation assertion through `Pkg.test` before
+  committing it, not only through the REPL or a direct run of the file. When
+  the function under test builds on a kernel that allocates under bounds
+  checking, state the budget relative to that kernel, or assert zero only when
+  `Base.JLOptions().check_bounds != 1`. Do not rewrite a correct kernel to
+  silence a number that only exists in the test harness.
+- **Example**:
+  ```julia
+  using StaticArrays
+
+  const TABLE = [(mod(7i + 3j, 32) + 1, isodd(i + j) ? -1.0 : 1.0) for i in 1:32, j in 1:32]
+
+  function table_product(a::SVector{32, Float64}, b::SVector{32, Float64})
+      out = zeros(MVector{32, Float64})
+      @inbounds for i in 1:32, j in 1:32
+          slot, sign = TABLE[i, j]
+          out[slot] += sign * a[i] * b[j]
+      end
+      SVector{32, Float64}(out)
+  end
+
+  allocated(a, b) = @allocated table_product(a, b)
+  # julia script.jl                      -> 0 bytes
+  # julia --check-bounds=yes script.jl   -> 272 bytes, as under Pkg.test
+  ```
